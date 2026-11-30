@@ -98,7 +98,11 @@ Asking for `websiteUri` and phone numbers puts every request in Google's **Text 
    REGION_CODE = "IN"
    FREE_CAP = "1000"
    YOUR_NAME = "Dhruv"
+   APP_NAME = "LeadScout"          # rename / rebrand freely
+   APP_TAGLINE = "Find local businesses without a website, and pitch them one."
+   ADMIN_PASSWORD = "admin-pass"   # for the usage panel
    ```
+   Admin panel (Google usage meter): open the app URL with `?admin=1` at the end.
 4. Deploy. You get a `your-app.streamlit.app` link.
 5. Optional: **Share → "Only specific people can view this app"** (free accounts get 1 private app).
 
