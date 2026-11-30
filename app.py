@@ -16,6 +16,15 @@ except ImportError:
     pass
 
 st.set_page_config(page_title="No-Website Lead Finder", page_icon="🔎", layout="wide")
+# Optional password gate for deployed copies: set APP_PASSWORD in secrets/.env
+_app_pw = os.getenv("APP_PASSWORD", "")
+if _app_pw and not st.session_state.get("authed"):
+    st.title("🔒 Lead Finder")
+    if st.text_input("Password", type="password") == _app_pw:
+        st.session_state["authed"] = True
+        st.rerun()
+    st.stop()
+
 st.title("🔎 No-Website Lead Finder")
 st.caption("Finds local businesses on Google Maps that have no website (or only a Facebook/"
            "Instagram page), so you can pitch them a demo site.")
@@ -23,8 +32,14 @@ st.caption("Finds local businesses on Google Maps that have no website (or only 
 # ---------------------------------------------------------------- sidebar
 with st.sidebar:
     st.header("Settings")
-    api_key = st.text_input("Google Places API key", value=os.getenv("GOOGLE_PLACES_API_KEY", ""),
-                            type="password", help="Put it in .env as GOOGLE_PLACES_API_KEY")
+    server_key = os.getenv("GOOGLE_PLACES_API_KEY", "")
+    if server_key:
+        # never send the server-side key to the browser
+        st.success("API key loaded from server settings", icon="🔑")
+        api_key = server_key
+    else:
+        api_key = st.text_input("Google Places API key", type="password",
+                                help="Or put it in .env / Streamlit secrets as GOOGLE_PLACES_API_KEY")
     region = st.text_input("Country code (bias)", value=os.getenv("REGION_CODE", "AU"),
                            help="2-letter code: IN, AU, US, GB, CA, NZ, AE… Biases results to that country, "
                                 "reads local phone numbers, and picks directories (IN → JustDial/Sulekha/IndiaMART).")

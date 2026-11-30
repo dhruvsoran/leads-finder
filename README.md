@@ -87,6 +87,23 @@ Asking for `websiteUri` and phone numbers puts every request in Google's **Text 
 - **Outreach rules:** message each business individually, say who you are, and include an opt-out (the default pitch has "reply STOP"). Australia's Spam Act and WhatsApp's own spam detection both penalise bulk cold messages. In practice that means 20–30 personal messages a day, not hundreds.
 - **Google's terms:** use the export as a working list. Don't build a permanent database of Google content to resell. The `data/` folder keeps only Place IDs, which Google allows you to store indefinitely.
 
+## Deploy free on Streamlit Community Cloud
+
+1. Go to <https://share.streamlit.io>, sign in with GitHub.
+2. **Create app → Deploy a public app from GitHub →** repo `dhruvsoran/leads-finder`, branch `main`, main file `app.py`.
+3. **Advanced settings → Secrets**, paste:
+   ```toml
+   GOOGLE_PLACES_API_KEY = "your-key"
+   APP_PASSWORD = "pick-a-password"
+   REGION_CODE = "IN"
+   FREE_CAP = "1000"
+   YOUR_NAME = "Dhruv"
+   ```
+4. Deploy. You get a `your-app.streamlit.app` link.
+5. Optional: **Share → "Only specific people can view this app"** (free accounts get 1 private app).
+
+Notes: the key stays on the server and is never sent to the browser. `APP_PASSWORD` stops strangers using your Google quota. The local `data/` files (usage counter, exported IDs) reset when the cloud app restarts, so use the Excel export as your record.
+
 ## Files
 
 ```
