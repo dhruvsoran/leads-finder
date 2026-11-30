@@ -1,0 +1,98 @@
+# No-Website Lead Finder
+
+Enter a **business category** and **locations**, and the tool searches Google Maps (via Google's official Places API) and lists businesses that:
+
+- have **no website**, or
+- list only a **Facebook / Instagram / Linktree / directory** page as their "website", or
+- (optional) have a **weak website**: Wix/Weebly free sites, or old `*.business.site` Google sites, which Google shut down in 2024 so those links are now dead
+
+Works for **India** (set country `IN`) and overseas (`AU`, `US`, `GB`, `CA`, `NZ`, `AE`, …).
+
+For each lead you get: name, address, suburb, phone, **phone type (mobile/landline)**, a **WhatsApp link with your pitch pre-filled**, rating, review count, Google Maps link, one-click "find email" and "find Facebook page" searches, and **3 directory links** (India: JustDial, Sulekha, IndiaMART · Australia: Yellow Pages, True Local, Hotfrog · US: Yellow Pages, Yelp, BBB · UK: Yell, Yelp, Checkatrade), each a one-click search for that business's listing, and a **lead score** (0–100).
+
+A business whose only "website" is its JustDial / Sulekha / IndiaMART / Zomato page counts as a lead. Export to CSV/Excel with `status / demo_link / notes` columns ready for tracking.
+
+---
+
+## 1. Get a Google Places API key (~10 min, one-time)
+
+1. Go to <https://console.cloud.google.com/>, create a project.
+2. **APIs & Services → Library →** enable **"Places API (New)"**.
+3. **Billing →** link a billing account (card needed, but you stay inside the free tier — see cost below).
+4. **APIs & Services → Credentials → Create credentials → API key.**
+   Edit the key → *API restrictions* → restrict to **Places API (New)**.
+5. **Set a hard cap** so you can never be charged by surprise:
+   **APIs & Services → Places API (New) → Quotas →** set *"Text Search requests per day"* to e.g. **30**.
+   (30/day × 30 days ≈ 900 < 1,000 free.)
+
+## 2. Run it
+
+```bash
+cd no-website-leads
+python -m venv .venv && source .venv/bin/activate      # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+cp .env.example .env        # then paste your key into .env
+streamlit run app.py
+```
+
+Opens at http://localhost:8501.
+
+**CLI (batch) version:**
+
+```bash
+python cli.py -c "carpenter" --locations-file suburbs_example.txt --region AU -o carpenters.xlsx --only-whatsapp --mark-exported
+```
+
+### India tips
+- Set **Country code = IN**. Indian mobiles (starting 6–9) get WhatsApp links; landlines (e.g. 0121…) don't.
+- Use localities, e.g. `Shastri Nagar, Meerut`, `Abu Lane, Meerut`, `Sector 18, Noida`.
+- Categories that often have no website: furniture/carpenter, tailors, coaching centres, salons, sweet shops, hardware stores, clinics, gyms.
+
+### Keep your API key safe
+Keep the key only in `.env` (git-ignored), never in code or GitHub. In Google Cloud → Credentials, restrict it to **Places API (New)**. If it has been shared anywhere, delete it and make a new one.
+
+## 3. How to get the most leads per request
+
+- **Google returns max 60 results per search** (3 pages × 20). "carpenter in Sydney" hits that ceiling instantly, so list **suburbs**, one per line.
+- Each page = **1 billable request**. 10 suburbs × 3 pages = up to 30 requests.
+- Try **synonyms** as separate runs: `carpenter`, `cabinet maker`, `handyman`, `joinery`.
+- **Trades are the sweet spot** (panel beaters, carpenters, plumbers, cleaners, mechanics, bridal, beauty salons, cafés in small towns). Regional towns and outer suburbs usually turn up more no-website businesses than city centres.
+- **"Mark these as exported"** stores the Place IDs in `data/`, so the same businesses don't come up again next week.
+
+## 4. Lead score (higher = pitch first)
+
+| Signal | Points |
+|---|---|
+| Mobile number (WhatsApp-able) | +35 (US/CA "mobile or landline": +25, landline: +15) |
+| Reviews (up to 50) | up to +30, an active business with real customers |
+| Rating ≥ 4.0 | +10, cares about reputation |
+| Facebook-only / weak site / none | +15 / +10 / +12 |
+| 0 reviews | −10, possibly a dead listing |
+
+## 5. Cost
+
+Asking for `websiteUri` and phone numbers puts every request in Google's **Text Search Enterprise** SKU:
+
+| Billing account | Free requests / month |
+|---|---|
+| Global pricing | **1,000** |
+| India pricing (Indian billing account) | **7,000** |
+
+1,000 requests = up to 20,000 businesses scanned a month for ₹0. The sidebar tracks your monthly usage locally. Set **FREE_CAP=7000** in `.env` if your account is on India pricing (check the SKU names in your Cloud billing report).
+
+## 6. Honest limitations
+
+- **Email:** Google doesn't provide emails, and businesses with no website rarely publish one. Use the **"Find email" / "Facebook"** search links (Facebook "About" pages often list an email), then paste it into the `email` column.
+- **WhatsApp:** the tool marks **mobile** numbers and builds `wa.me` links. It does **not** check whether the number is actually on WhatsApp. Bulk-checking registration needs unofficial tools that break WhatsApp's terms.
+- **Outreach rules:** message each business individually, say who you are, and include an opt-out (the default pitch has "reply STOP"). Australia's Spam Act and WhatsApp's own spam detection both penalise bulk cold messages. In practice that means 20–30 personal messages a day, not hundreds.
+- **Google's terms:** use the export as a working list. Don't build a permanent database of Google content to resell. The `data/` folder keeps only Place IDs, which Google allows you to store indefinitely.
+
+## Files
+
+```
+app.py              Streamlit UI
+cli.py              command-line / batch runs
+leadfinder/core.py  search, filtering, phone analysis, scoring
+tests/              mocked-API tests  (pytest -q)
+data/               local usage counter + exported Place IDs (git-ignored)
+```
