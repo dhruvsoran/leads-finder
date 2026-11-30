@@ -76,6 +76,13 @@ DEFAULT_PITCH = (
     "site for you: {demo_link}\n\nIf you like it, I can put it live on your own "
     "domain. No obligation, and just reply STOP if you'd rather not hear from me."
 )
+FIX_PITCH = (
+    "Hi {name}, I'm {your_name}, a web developer. I was looking at your business on Google "
+    "Maps and noticed a problem with your website: {issue}. That can quietly cost you "
+    "customers. I can fix it or build you a modern one; here's a quick sample: {demo_link}"
+    "\n\nNo obligation, and just reply STOP if you'd rather not hear from me."
+)
+LEAD_STATUSES = ("none", "social_only", "weak_website", "dead_website", "bad_website")
 
 
 class PlacesAPIError(RuntimeError):
@@ -89,8 +96,11 @@ class Lead:
     category: str
     address: str
     area: str
-    website_status: str          # none | social_only | weak_website
+    website_status: str          # none | social_only | weak_website | dead_website | bad_website
     existing_link: str
+    website_issues: str          # dead/bad websites: what's wrong ("Not mobile-friendly; No HTTPS")
+    verification: str            # verified | possible_site | not_checked  (for no-website leads)
+    found_site: str              # site found during verification (then it's probably not a lead)
     phone: str                   # international format
     phone_type: str              # mobile | landline | unknown | none
     whatsapp_link: str           # wa.me link (mobile numbers only; not verified)
@@ -203,12 +213,15 @@ def area_from_address(place: dict) -> str:
     return short or full
 
 
-def score(website_status: str, phone_type: str, rating: float | None, reviews: int) -> int:
+def score(website_status: str, phone_type: str, rating: float | None, reviews: int,
+          verification: str = "not_checked") -> int:
     s = 0
     s += {"mobile": 35, "mobile_or_landline": 25, "landline": 15, "unknown": 10}.get(phone_type, 0)
     s += round(min(reviews, 50) / 50 * 30)          # active, real customers
     s += 10 if (rating or 0) >= 4.0 else 0          # cares about reputation
-    s += {"social_only": 15, "weak_website": 10, "none": 12}.get(website_status, 0)
+    s += {"social_only": 15, "weak_website": 10, "none": 12, "dead_website": 22,
+          "bad_website": 14}.get(website_status, 0)
+    s += {"verified": 5, "possible_site": -30}.get(verification, 0)
     if reviews == 0:
         s -= 10                                     # may be a dead/ghost listing
     return max(0, min(100, s))
@@ -240,12 +253,13 @@ def directory_links(name: str, area: str, country: str) -> list[str]:
     return (links + ["", "", ""])[:3]
 
 
-def build_lead(place: dict, query: str, region_hint: str | None) -> Lead | None:
+def build_lead(place: dict, query: str, region_hint: str | None, status: str | None = None,
+               issues: str = "") -> Lead | None:
     if place.get("businessStatus") not in (None, "OPERATIONAL"):
         return None
     site = place.get("websiteUri")
-    status = classify_website(site)
-    if status == "has_website":
+    status = status or classify_website(site)
+    if status not in LEAD_STATUSES:
         return None
     name = (place.get("displayName") or {}).get("text", "")
     area = area_from_address(place)
@@ -265,6 +279,9 @@ def build_lead(place: dict, query: str, region_hint: str | None) -> Lead | None:
         area=area,
         website_status=status,
         existing_link=site or "",
+        website_issues=issues,
+        verification="not_checked",
+        found_site="",
         phone=phone,
         phone_type=ptype,
         whatsapp_link=wa,
@@ -281,11 +298,16 @@ def build_lead(place: dict, query: str, region_hint: str | None) -> Lead | None:
     )
 
 
-def pitch_link(lead: dict, template: str, your_name: str, demo_link: str) -> str:
+def pitch_link(lead: dict, template: str, your_name: str, demo_link: str,
+               fix_template: str = FIX_PITCH) -> str:
+    """WhatsApp link with the right message: 'no website' pitch or 'your website has a problem' pitch."""
     if not lead.get("whatsapp_link"):
         return ""
-    text = template.format(name=lead["name"], area=lead.get("area", ""),
-                           your_name=your_name, demo_link=demo_link or "[demo link]")
+    issue = (lead.get("website_issues") or "").split(";")[0].strip()
+    tpl = fix_template if lead.get("website_status") in ("dead_website", "bad_website") else template
+    issue = issue[:1].lower() + issue[1:] if issue else "it isn't working properly"
+    text = tpl.format(name=lead["name"], area=lead.get("area", ""), issue=issue,
+                      your_name=your_name, demo_link=demo_link or "[demo link]")
     return lead["whatsapp_link"] + "?text=" + urllib.parse.quote(text)
 
 
@@ -294,18 +316,27 @@ def pitch_link(lead: dict, template: str, your_name: str, demo_link: str) -> str
 def find_leads(api_key: str, category: str, locations: list[str], max_pages: int = 3,
                include_weak: bool = True, region_code: str | None = None,
                skip_ids: set[str] | None = None, session: requests.Session | None = None,
-               progress=None, page_delay: float = 1.5) -> tuple[list[Lead], dict]:
-    """Search `category in <location>` for every location, dedupe, keep no-website leads."""
+               progress=None, page_delay: float = 1.5, verify_no_website: bool = False,
+               audit_websites: bool = False, serper_key: str | None = None,
+               http_session: requests.Session | None = None, resolver=None) -> tuple[list[Lead], dict]:
+    """Search `category in <location>` for every location, dedupe, keep leads.
+
+    verify_no_website: double-check no-website leads (guessed domains + optional web search).
+    audit_websites:    check businesses that DO list a website; dead/bad ones become leads.
+    progress:          optional callback(message: str).
+    """
+    from . import verify as V
+    say = progress or (lambda msg: None)
     seen: set[str] = set()
     leads: list[Lead] = []
-    stats = {"requests": 0, "scanned": 0, "has_website": 0, "closed": 0,
-             "already_exported": 0, "leads": 0}
+    to_audit: list[tuple[dict, str]] = []
+    stats = {"requests": 0, "scanned": 0, "has_website": 0, "closed": 0, "already_exported": 0,
+             "dead_websites": 0, "bad_websites": 0, "verified": 0, "possible_site": 0, "leads": 0}
     skip_ids = skip_ids or set()
     locs = [l.strip() for l in locations if l.strip()] or [""]
     for i, loc in enumerate(locs):
         query = f"{category} in {loc}" if loc else category
-        if progress:
-            progress(i, len(locs), query)
+        say(f"Searching {i + 1}/{len(locs)}: {query}")
         places, calls = text_search(api_key, query, max_pages, region_code,
                                     session=session, page_delay=page_delay)
         stats["requests"] += calls
@@ -321,14 +352,50 @@ def find_leads(api_key: str, category: str, locations: list[str], max_pages: int
             if pid in skip_ids:
                 stats["already_exported"] += 1
                 continue
-            lead = build_lead(p, query, region_code)
-            if lead is None:
+            status = classify_website(p.get("websiteUri"))
+            if status == "has_website":
+                if audit_websites:
+                    to_audit.append((p, query))
+                else:
+                    stats["has_website"] += 1
+                continue
+            if status == "weak_website" and not include_weak:
                 stats["has_website"] += 1
                 continue
-            if lead.website_status == "weak_website" and not include_weak:
+            lead = build_lead(p, query, region_code, status)
+            if lead:
+                leads.append(lead)
+
+    http = http_session or requests.Session()
+    if to_audit:
+        say(f"Checking {len(to_audit)} websites for problems…")
+        audits = V.run_parallel(lambda pq: V.audit_website(pq[0]["websiteUri"], http, classify_website),
+                                to_audit)
+        for (p, query), a in zip(to_audit, audits):
+            if a.status == "ok":
                 stats["has_website"] += 1
                 continue
-            leads.append(lead)
+            stats["dead_websites" if a.status == "dead_website" else "bad_websites"] += 1
+            lead = build_lead(p, query, region_code, a.status, "; ".join(a.issues))
+            if lead:
+                leads.append(lead)
+
+    if verify_no_website:
+        targets = [l for l in leads if l.website_status in ("none", "social_only")]
+        if targets:
+            say(f"Double-checking {len(targets)} businesses really have no website…")
+            kw = {"serper_key": serper_key, "classify": classify_website}
+            if resolver:
+                kw["resolver"] = resolver
+            results = V.run_parallel(
+                lambda l: V.verify_no_website(l.name, l.phone, l.area, l.country or region_code, http, **kw),
+                targets)
+            for l, v in zip(targets, results):
+                l.verification, l.found_site = v.status, v.found_site
+                stats["verified" if v.status == "verified" else "possible_site"] += 1
+
+    for l in leads:
+        l.lead_score = score(l.website_status, l.phone_type, l.rating, l.reviews, l.verification)
     leads.sort(key=lambda l: l.lead_score, reverse=True)
     stats["leads"] = len(leads)
     return leads, stats

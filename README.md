@@ -10,7 +10,19 @@ Works for **India** (set country `IN`) and overseas (`AU`, `US`, `GB`, `CA`, `NZ
 
 For each lead you get: name, address, suburb, phone, **phone type (mobile/landline)**, a **WhatsApp link with your pitch pre-filled**, rating, review count, Google Maps link, one-click "find email" and "find Facebook page" searches, and **3 directory links** (India: JustDial, Sulekha, IndiaMART · Australia: Yellow Pages, True Local, Hotfrog · US: Yellow Pages, Yelp, BBB · UK: Yell, Yelp, Checkatrade), each a one-click search for that business's listing, and a **lead score** (0–100).
 
-A business whose only "website" is its JustDial / Sulekha / IndiaMART / Zomato page counts as a lead. Export to CSV/Excel with `status / demo_link / notes` columns ready for tracking.
+A business whose only "website" is its JustDial / Sulekha / IndiaMART / Zomato page counts as a lead.
+
+### Accuracy features
+- **✅ Double-check "no website":** Google often doesn't list a site the business actually has. For each no-website lead the app tries its likely domains (`sharmafurniture.in`, `.com`, `.co.in`…) and opens any that exist. A domain only counts if the page shows the business's **phone number or name**, so unrelated or parked domains are ignored. With `SERPER_API_KEY` set it also does a web search. Leads get **✅ Confirmed** or **⚠️ Site found** (hidden by default).
+- **🛠️ Dead & bad websites:** businesses that *do* list a website are checked too. **Website down/expired** (domain gone, server down, error page, parked/for-sale, suspended hosting) and **Bad website** (not mobile-friendly, no HTTPS, broken certificate, outdated © year, very slow, just redirects to Facebook) become leads, with the problem listed. They get their own WhatsApp message ("I noticed a problem with your website: …").
+- Both checks use plain web requests and **cost no Google quota**. Turn them off under *Accuracy options* for faster searches.
+
+### 📋 Lead tracker
+Tick leads → **➕ Add selected** (or *Add all shown*). In **My tracker**:
+- Status: New → Messaged → Replied → Interested → Won / Lost
+- Setting **Messaged** auto-schedules a **follow-up in 3 days**; due follow-ups show as a 🔔 reminder
+- Notes, search, filter, 🗑️ remove, export to Excel
+- Businesses already in the tracker are hidden from new searches Export to CSV/Excel with `status / demo_link / notes` columns ready for tracking.
 
 ---
 
@@ -108,12 +120,34 @@ Asking for `websiteUri` and phone numbers puts every request in Google's **Text 
 
 Notes: the key stays on the server and is never sent to the browser. `APP_PASSWORD` stops strangers using your Google quota. The local `data/` files (usage counter, exported IDs) reset when the cloud app restarts, so use the Excel export as your record.
 
+## Lead tracker storage (Supabase, free)
+
+Without Supabase the tracker is saved in `data/tracker.db`. That's fine on your laptop, but **on Streamlit Cloud it's wiped on every restart**. To keep it permanently:
+
+1. Create a free project at <https://supabase.com>.
+2. **SQL Editor → New query →** paste `supabase_schema.sql` → **Run**.
+3. **Project Settings → API Keys:** copy the **Project URL** and the **secret key** (`sb_secret_…`, or the legacy `service_role` key).
+4. Add to Streamlit secrets / `.env`:
+   ```toml
+   SUPABASE_URL = "https://xxxx.supabase.co"
+   SUPABASE_KEY = "sb_secret_..."
+   ```
+   The secret key stays on the server; never put it in the code or GitHub.
+
+Free Supabase projects pause after a period with no activity. If that happens, press *Restore* in the Supabase dashboard; your data is kept.
+
+## Optional: web-search check (Serper)
+Sign up at <https://serper.dev> (it has free starter credits) and set `SERPER_API_KEY`. Each no-website lead then costs 1 search. Without it, the domain check still runs.
+
 ## Files
 
 ```
 app.py              Streamlit UI
 cli.py              command-line / batch runs
-leadfinder/core.py  search, filtering, phone analysis, scoring
+leadfinder/core.py    search, filtering, phone analysis, scoring
+leadfinder/verify.py  no-website verification + website audit
+leadfinder/store.py   lead tracker (Supabase or local SQLite)
+supabase_schema.sql   one-time Supabase table setup
 tests/              mocked-API tests  (pytest -q)
 data/               local usage counter + exported Place IDs (git-ignored)
 ```

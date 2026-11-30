@@ -30,6 +30,8 @@ def main() -> int:
     p.add_argument("--only-whatsapp", action="store_true")
     p.add_argument("--include-exported", action="store_true")
     p.add_argument("--mark-exported", action="store_true", help="skip these leads in future runs")
+    p.add_argument("--verify", action="store_true", help="double-check no-website leads (domains + web search)")
+    p.add_argument("--audit", action="store_true", help="also find businesses with dead/bad websites")
     p.add_argument("-o", "--out", default="leads.csv")
     a = p.parse_args()
 
@@ -49,7 +51,9 @@ def main() -> int:
         leads, stats = find_leads(
             key, a.category, locs, a.pages, not a.no_weak, a.region,
             set() if a.include_exported else load_exported_ids(),
-            progress=lambda i, n, q: print(f"[{i + 1}/{n}] {q}", file=sys.stderr))
+            progress=lambda msg: print(msg, file=sys.stderr),
+            verify_no_website=a.verify, audit_websites=a.audit,
+            serper_key=os.getenv("SERPER_API_KEY") or None)
     except PlacesAPIError as e:
         print(e, file=sys.stderr)
         return 1
